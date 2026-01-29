@@ -1,0 +1,117 @@
+Connection From S3(simple storage Service) TO Snowflake
+
+
+STEP 1 : WE HAVE TO CREATE A BUCKET IN S3(remove Block Public Access option while creating bucket)
+		 upload a file inside the S3 bukcet which we created
+		 
+		 
+STEP 2 : CREATE EXTERNAL STAGE TO GET THE FILE FROM S3 TO STAGE
+         
+		 CREATE STAGE s3_to_snow_stg
+         URL = 's3://s3tosnowflakewh/csv/'
+         STORAGE_INTEGRATION = s3_to_snow_int (STORAGE INTEGRATION NAME)
+		 
+STEP 3 : CREATE INTEGRATION FOR CONNECTING THE S3 TO Snowflake
+         
+		 CREATE OR REPLACE STORAGE INTEGRATION s3_to_snow_int
+		 TYPE = EXTERNAL_STAGE
+		 ENABLED = TRUE (DEFAULT : FALSE)
+		 STORAGE_PROVIDER = S3
+		 STORAGE_ALLOWED_LOCATIONS = ('s3://s3tosnowflakewh/csv/')
+		 STORAGE_AWS_ROLE_ARN = 'arn:aws:iam::649076434261:role/S3TOSNOWINTEGRATION'
+		 
+		 TO GET THE ARN VALUE WE NEED TO CREATE A IAM ROLE IN AWS IAM SERVICE(Identity and Access Management)
+		 CREATE ROLE --> SELECT AWS ACCOUNT(SELECT Require external ID(0000) IN BELOW) --> NEXT
+		 SEARCH(AmazonS3FullAccess)-->NEXT
+		 ROLE NAME(EX: S3TOSNOWINTEGRATION) ----- NOW ROLE CREATED SUCCESSFULLY 
+		 INSIDE THE CREATED ROLE WE CAN SEE ARN ID
+		 
+STEP 4 : AFTER STORAGE INTEGRATION CREATE RUN
+
+		 DESC STORAGE INTEGRATION s3_to_snow_int; (FIND THE STORAGE_AWS_IAM_USER_ARN & STORAGE_AWS_EXTERNAL_ID)
+		 
+		 NOW PLACE THE BOTH IDS INSIDE THE IAM CREATED ROLE USING EDIT TRUST POLICY OPTION (S3TOSNOWINTEGRATION) --> TRUST RELATIONSHIPS(INSIDE REPLACE THE "AWS" & 'sts:ExternalId")
+		 WITH THE IDS WE GOT IN SNOWFLAKE
+		 
+STEP 5 : NOW RUN THE STEP 2 QUERY TO CREATE STAGE
+		
+		ONCE EXTERNAL STAGE IS CREATED WE CHECK THE FILE IS AVAILABLE ARE NOW USING
+		
+		LIST @s3_to_snow_stg -- COMMAND
+		
+		
+STEP 6 : CREATE A TABLE(SCHMEA-COLUMN NAMES AND DATA TYPES) INSIDE YOUR DB-SCHEMA
+		 
+		 CREATE OR REPLACE TABLE LOAN_CSV (
+			loan_id            STRING,
+			customer_id        NUMBER,
+			bank_name          STRING,
+			loan_type          STRING,
+			loan_amount        NUMBER(18,2),
+			interest_rate      NUMBER(5,2),
+			tenure_months      NUMBER,
+			loan_status        STRING,
+			city               STRING,
+			disbursement_date  DATE,
+			created_at         TIMESTAMP_NTZ DEFAULT CURRENT_TIMESTAMP
+		 );
+
+STEP 7 : NOW FILE IS READY TO MOVE FROM EXTERNAL STAGE TO TABLE
+		 
+		 BEFORE MOVING THE DATA WE NEED TO CREATE THE FILE FORMATE
+		 
+		 CREATE FILE FORMAT S3_SNOW_LOAN_CSV
+		 TYPE = CSV
+		 FIELD_DELIMITER = ','
+		 RECORD_DELIMITER = '\n'
+		 FIELD_OPTIONALLY_ENCLOSED_BY = '"'
+		 SKIP_HEADER = 1
+		 EMPTY_FIELD_AS_NULL = TRUE
+		 NULL_IF = ('NULL', 'Null', 'null','');
+		 
+		 
+STEP 8 : NOW BY USING COPY INTO COMMAND WE CAN GET THE DATA FROM STAGE TO TABLE
+
+		 COPY INTO ECOMMERCE_DB.PUBLIC.LOAN_CSV
+		 FROM (
+		 SELECT
+			 $1,  -- loan_id
+			 $2,  -- customer_id
+			 $3,  -- bank_name
+			 $4,  -- loan_type
+			 $5,  -- loan_amount
+			 $6,  -- interest_rate
+			 $7,  -- tenure_months
+			 $8,  -- loan_status
+			 $9,  -- city
+			 $10, -- disbursement_date
+			 CURRENT_TIMESTAMP  -- created_at
+		 FROM @s3_to_snow_stg
+		 )
+		 FILE_FORMAT = S3_SNOW_LOAN_CSV;
+
+
+
+Production Pattern
+Step 1 — Raw Landing Table (Exact File Structure)
+COPY INTO LOAN_STAGE
+FROM @s3_to_snow_stg
+FILE_FORMAT = S3_SNOW_LOAN_CSV;
+
+
+No mapping. No $1 nonsense.
+
+Step 2 — Insert Into Final Table
+INSERT INTO LOAN_CSV
+SELECT
+  *,
+  CURRENT_TIMESTAMP
+FROM LOAN_STAGE;
+
+
+This is clean.
+
+This scales.
+
+This is maintainable.
+		 
